@@ -1,0 +1,98 @@
+{
+  "title": "空气果 (Airnut Fun)",
+  "config": {
+    "step": {
+      "user": {
+        "title": "配置空气果 (Airnut Fun)",
+        "description": "设置本地 TCP 监听服务和可选的高德天气同步。已连接的空气果设备将自动发现。",
+        "data": {
+          "scan_interval": "检测间隔（秒）",
+          "night_dnd": "夜间免打扰",
+          "night_start_hour": "夜间免打扰开始时间",
+          "night_end_hour": "夜间免打扰结束时间",
+          "amap_key": "高德天气 API Key（可选）",
+          "weather_code": "城市编码（高德 adcode）",
+          "weather_interval": "天气更新间隔（秒）"
+        }
+      }
+    },
+    "error": {
+      "invalid_amap_key": "高德 API Key 或城市编码无效。",
+      "cannot_connect": "无法连接到高德天气服务。"
+    },
+    "abort": {
+      "already_configured": "空气果集成已经配置过了。"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "空气果选项",
+        "menu_options": {
+          "settings": "服务与天气设置",
+          "add_device": "添加或重命名设备",
+          "remove_device": "移除已配置设备"
+        }
+      },
+      "settings": {
+        "title": "服务与天气设置",
+        "data": {
+          "scan_interval": "检测间隔（秒）",
+          "night_dnd": "夜间免打扰",
+          "night_start_hour": "夜间免打扰开始时间",
+          "night_end_hour": "夜间免打扰结束时间",
+          "amap_key": "高德天气 API Key（可选）",
+          "weather_code": "城市编码（高德 adcode）",
+          "weather_interval": "天气更新间隔（秒）"
+        }
+      },
+      "add_device": {
+        "title": "添加或重命名空气果设备",
+        "description": "预先登记空气果设备的 IP 和名称，或修改已有设备的名称。",
+        "data": {
+          "device_ip": "设备 IP 地址",
+          "device_name": "设备名称"
+        }
+      },
+      "remove_device": {
+        "title": "移除已配置设备",
+        "description": "选择要从手动设备列表中移除的设备。",
+        "data": {
+          "remove_devices": "选择要移除的设备"
+        }
+      }
+    },
+    "error": {
+      "invalid_amap_key": "高德 API Key 或城市编码无效。",
+      "cannot_connect": "无法连接到高德天气服务。",
+      "invalid_ip": "IP 地址格式无效。"
+    },
+    "abort": {
+      "no_devices": "当前没有可移除的手动配置设备。"
+    }
+  },
+  "entity": {
+    "sensor": {
+      "temperature": {
+        "name": "温度"
+      },
+      "humidity": {
+        "name": "湿度"
+      },
+      "pm25": {
+        "name": "PM2.5"
+      },
+      "battery": {
+        "name": "电量"
+      },
+      "weather": {
+        "name": "天气"
+      }
+    },
+    "button": {
+      "detect": {
+        "name": "立即检测"
+      }
+    }
+  }
+}
