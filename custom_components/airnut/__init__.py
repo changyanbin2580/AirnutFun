@@ -11,11 +11,13 @@ from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
 from homeassistant.const import CONF_SCAN_INTERVAL
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers import device_registry as dr
 import homeassistant.helpers.config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
     CONF_AMAP_KEY,
+    CONF_DEVICES,
     CONF_IS_NIGHT_UPDATE,
     CONF_LEGACY_WEATHER_CODE,
     CONF_NIGHT_END,
@@ -108,3 +110,33 @@ async def async_unload_entry(hass: HomeAssistant, entry: AirnutConfigEntry) -> b
 async def async_reload_entry(hass: HomeAssistant, entry: AirnutConfigEntry) -> None:
     """Reload the integration when options are updated."""
     await hass.config_entries.async_reload(entry.entry_id)
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant,
+    config_entry: AirnutConfigEntry,
+    device_entry: dr.DeviceEntry,
+) -> bool:
+    """Allow removing an offline Airnut device from the HA UI."""
+    hub = config_entry.runtime_data
+    ips = [
+        identifier
+        for domain, identifier in device_entry.identifiers
+        if domain == DOMAIN
+    ]
+    if any(hub.is_connected(ip) for ip in ips):
+        return False
+
+    devices = dict(config_entry.options.get(CONF_DEVICES) or {})
+    changed = False
+    for ip in ips:
+        hub.remove_device(ip)
+        if ip in devices:
+            devices.pop(ip, None)
+            changed = True
+
+    if changed:
+        new_options = {**config_entry.options, CONF_DEVICES: devices}
+        hass.config_entries.async_update_entry(config_entry, options=new_options)
+
+    return True

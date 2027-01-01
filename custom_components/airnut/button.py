@@ -9,7 +9,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import AirnutConfigEntry
-from .const import DOMAIN, SIGNAL_DEVICE_NEW
+from .const import DOMAIN, SIGNAL_DATA_UPDATED, SIGNAL_DEVICE_NEW
 from .hub import AirnutHub
 
 
@@ -27,7 +27,7 @@ async def async_setup_entry(
         if ip in registered_ips:
             return
         registered_ips.add(ip)
-        async_add_entities([AirnutDetectButton(hub, ip)])
+        async_add_entities([AirnutDetectButton(hub, entry, ip)])
 
     for ip in sorted(hub.known_ips):
         _async_add_device_button(ip)
@@ -48,9 +48,10 @@ class AirnutDetectButton(ButtonEntity):
     _attr_translation_key = "detect"
     _attr_icon = "mdi:radar"
 
-    def __init__(self, hub: AirnutHub, ip: str) -> None:
+    def __init__(self, hub: AirnutHub, entry: AirnutConfigEntry, ip: str) -> None:
         """Initialize the detect button."""
         self._hub = hub
+        self._entry = entry
         self._ip = ip
         self._attr_unique_id = f"{ip.replace('.', '_')}_detect"
         self._attr_device_info = DeviceInfo(
@@ -58,6 +59,22 @@ class AirnutDetectButton(ButtonEntity):
             name=hub.get_device_name(ip),
             manufacturer="Airnut",
             model="Airnut Fun",
+        )
+
+    @property
+    def available(self) -> bool:
+        """Return True while the Airnut device is connected."""
+        device_data = self._hub.data.get(self._ip)
+        return bool(device_data and device_data.connected)
+
+    async def async_added_to_hass(self) -> None:
+        """Subscribe to connection state updates for this device IP."""
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                f"{SIGNAL_DATA_UPDATED}_{self._entry.entry_id}_{self._ip}",
+                self.async_write_ha_state,
+            )
         )
 
     async def async_press(self) -> None:

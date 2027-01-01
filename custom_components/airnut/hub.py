@@ -9,6 +9,7 @@ from datetime import datetime, time as dt_time, timedelta
 import json
 import logging
 import re
+import socket
 import sys
 import time
 from typing import Any
@@ -17,6 +18,7 @@ import aiohttp
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
@@ -40,6 +42,8 @@ from .const import (
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_WEATHER_CODE,
     DEFAULT_WEATHER_INTERVAL,
+    DOMAIN,
+    OFFLINE_GRACE_SECONDS,
     SIGNAL_DATA_UPDATED,
     SIGNAL_DEVICE_NEW,
     WEATHER_MAPPING,
@@ -186,11 +190,55 @@ class AirnutHub:
         self._clients: dict[str, asyncio.StreamWriter] = {}
         self._unsubs: list[Callable[[], None]] = []
         self._bg_tasks: set[asyncio.Task[Any]] = set()
+        self._offline_tasks: dict[str, asyncio.Task[Any]] = {}
+        self.offline_grace_seconds: float = OFFLINE_GRACE_SECONDS
 
     @property
     def known_ips(self) -> set[str]:
         """Return all known device IPs (configured or discovered)."""
         return set(self.devices.keys()) | set(self.data.keys())
+
+    def is_connected(self, ip: str) -> bool:
+        """Return True if the device IP currently has an active TCP connection."""
+        return ip in self._clients
+
+    def remove_device(self, ip: str) -> None:
+        """Remove a device and cancel any pending offline transition task."""
+        pending = self._offline_tasks.pop(ip, None)
+        if pending is not None:
+            pending.cancel()
+        self.devices.pop(ip, None)
+        self.data.pop(ip, None)
+
+    def _restore_registered_devices(self) -> None:
+        """Restore previously discovered devices from HA's Device Registry."""
+        dev_reg = dr.async_get(self.hass)
+        if dev_reg is None:
+            return
+        for device_entry in dr.async_entries_for_config_entry(
+            dev_reg, self.entry.entry_id
+        ):
+            for domain, identifier in device_entry.identifiers:
+                if domain == DOMAIN:
+                    self.data.setdefault(
+                        identifier, AirnutDeviceData(connected=False)
+                    )
+
+    @staticmethod
+    def _enable_keepalive(sock: socket.socket | None) -> None:
+        """Enable TCP keepalive to detect abrupt device power-off."""
+        if sock is None:
+            return
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+            if hasattr(socket, "TCP_KEEPIDLE"):
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, 60)
+            if hasattr(socket, "TCP_KEEPINTVL"):
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 15)
+            if hasattr(socket, "TCP_KEEPCNT"):
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT, 4)
+        except OSError as err:
+            _LOGGER.debug("Failed to enable TCP keepalive: %s", err)
 
     def get_device_name(self, ip: str) -> str:
         """Return the friendly device name for an IP."""
@@ -205,7 +253,9 @@ class AirnutHub:
         return task
 
     async def async_start(self) -> None:
-        """Start the TCP server, weather refresh, and periodic detect timer."""
+        """Restore known devices and start TCP server, weather refresh, and detect timer."""
+        self._restore_registered_devices()
+
         server_kwargs: dict[str, Any] = {}
         if sys.platform != "win32":
             server_kwargs["reuse_address"] = True
@@ -244,7 +294,8 @@ class AirnutHub:
             unsub = self._unsubs.pop()
             unsub()
 
-        tasks = list(self._bg_tasks)
+        tasks = list(self._bg_tasks) + list(self._offline_tasks.values())
+        self._offline_tasks.clear()
         for task in tasks:
             task.cancel()
         if tasks:
@@ -305,6 +356,8 @@ class AirnutHub:
             return True
         except (OSError, ConnectionError) as err:
             _LOGGER.debug("Failed sending to Airnut %s: %s", ip, err)
+            if not writer.is_closing():
+                writer.close()
             return False
 
     async def _async_initial_detect(self, ip: str, writer: asyncio.StreamWriter) -> None:
@@ -332,9 +385,14 @@ class AirnutHub:
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
         """Handle a connected Airnut TCP client."""
+        self._enable_keepalive(writer.get_extra_info("socket"))
         peername = writer.get_extra_info("peername")
         ip = peername[0] if isinstance(peername, tuple) and peername else "unknown"
         _LOGGER.info("Airnut client (%s) connected", ip)
+
+        pending_offline = self._offline_tasks.pop(ip, None)
+        if pending_offline is not None:
+            pending_offline.cancel()
 
         is_new_device = ip not in self.data
         if is_new_device:
@@ -343,6 +401,7 @@ class AirnutHub:
             )
         else:
             self.data[ip].connected = True
+            self.data[ip].weather = self._weather_status
 
         old_writer = self._clients.get(ip)
         self._clients[ip] = writer
@@ -396,15 +455,35 @@ class AirnutHub:
         finally:
             await self._cleanup_client(ip, writer)
 
+    async def _async_mark_offline_after_grace(self, ip: str) -> None:
+        """Wait for grace period before marking a disconnected device offline."""
+        try:
+            if self.offline_grace_seconds > 0:
+                await asyncio.sleep(self.offline_grace_seconds)
+        except asyncio.CancelledError:
+            return
+        finally:
+            if self._offline_tasks.get(ip) is asyncio.current_task():
+                self._offline_tasks.pop(ip, None)
+
+        if ip not in self._clients and ip in self.data:
+            self.data[ip].connected = False
+            self._dispatch_data_updated(ip)
+            _LOGGER.info("Airnut client (%s) marked offline", ip)
+
     async def _cleanup_client(self, ip: str, writer: asyncio.StreamWriter) -> None:
-        """Close writer and update connection state if this is still the active client."""
+        """Close writer and schedule offline state if this is still the active client."""
         await self._async_close_writer(writer)
         if self._clients.get(ip) is writer:
             del self._clients[ip]
-            if ip in self.data:
-                self.data[ip].connected = False
-                self._dispatch_data_updated(ip)
             _LOGGER.info("Airnut client (%s) disconnected", ip)
+            if ip in self.data:
+                existing = self._offline_tasks.pop(ip, None)
+                if existing is not None:
+                    existing.cancel()
+                self._offline_tasks[ip] = self.hass.async_create_task(
+                    self._async_mark_offline_after_grace(ip)
+                )
 
     @staticmethod
     def _try_parse_json(raw: str) -> dict[str, Any] | None:
@@ -527,5 +606,6 @@ class AirnutHub:
         )
 
         for ip, device_data in self.data.items():
-            device_data.weather = self._weather_status
-            self._dispatch_data_updated(ip)
+            if device_data.connected:
+                device_data.weather = self._weather_status
+                self._dispatch_data_updated(ip)

@@ -11,8 +11,8 @@ import voluptuous as vol
 
 from homeassistant.components.sensor import (
     PLATFORM_SCHEMA as BASE_PLATFORM_SCHEMA,
+    RestoreSensor,
     SensorDeviceClass,
-    SensorEntity,
     SensorEntityDescription,
     SensorStateClass,
 )
@@ -156,7 +156,7 @@ async def async_setup_entry(
     )
 
 
-class AirnutSensor(SensorEntity):
+class AirnutSensor(RestoreSensor):
     """Representation of an Airnut Fun sensor."""
 
     entity_description: AirnutSensorEntityDescription
@@ -184,6 +184,12 @@ class AirnutSensor(SensorEntity):
         )
 
     @property
+    def available(self) -> bool:
+        """Return True while the Airnut device is connected."""
+        device_data = self._hub.data.get(self._ip)
+        return bool(device_data and device_data.connected)
+
+    @property
     def native_value(self) -> StateType:
         """Return the current sensor value."""
         device_data = self._hub.data.get(self._ip)
@@ -204,7 +210,29 @@ class AirnutSensor(SensorEntity):
         }
 
     async def async_added_to_hass(self) -> None:
-        """Subscribe to push data updates for this device IP."""
+        """Restore last value if available and subscribe to push updates."""
+        await super().async_added_to_hass()
+        last_sensor_data = await self.async_get_last_sensor_data()
+        if (
+            last_sensor_data is not None
+            and last_sensor_data.native_value is not None
+        ):
+            device_data = self._hub.data.get(self._ip)
+            if device_data is not None:
+                key = self.entity_description.key
+                val = last_sensor_data.native_value
+                try:
+                    if key == ATTR_TEMPERATURE and device_data.temperature is None:
+                        device_data.temperature = round(float(val), 1)
+                    elif key == ATTR_HUMIDITY and device_data.humidity is None:
+                        device_data.humidity = round(float(val), 1)
+                    elif key == ATTR_PM25 and device_data.pm25 is None:
+                        device_data.pm25 = int(float(val))
+                    elif key == ATTR_BATTERY and device_data.battery is None:
+                        device_data.battery = int(float(val))
+                except (TypeError, ValueError):
+                    pass
+
         self.async_on_remove(
             async_dispatcher_connect(
                 self.hass,

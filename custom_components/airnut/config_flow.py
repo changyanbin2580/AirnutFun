@@ -15,7 +15,7 @@ from homeassistant.config_entries import (
     OptionsFlow,
 )
 from homeassistant.core import callback
-from homeassistant.helpers import selector
+from homeassistant.helpers import device_registry as dr, selector
 
 from .const import (
     CONF_AMAP_KEY,
@@ -312,6 +312,13 @@ class AirnutOptionsFlow(OptionsFlow):
 
         if user_input is not None:
             to_remove = set(user_input.get(CONF_REMOVE_DEVICES) or [])
+            if to_remove:
+                dev_reg = dr.async_get(self.hass)
+                if dev_reg is not None:
+                    for ip in to_remove:
+                        device = dev_reg.async_get_device(identifiers={(DOMAIN, ip)})
+                        if device is not None:
+                            dev_reg.async_remove_device(device.id)
             remaining = {ip: name for ip, name in devices.items() if ip not in to_remove}
             new_options = {**self.config_entry.options, CONF_DEVICES: remaining}
             return self.async_create_entry(title="", data=new_options)

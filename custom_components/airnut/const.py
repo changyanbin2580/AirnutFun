@@ -3,7 +3,7 @@
 from homeassistant.const import Platform
 
 DOMAIN = "airnut"
-VERSION = "3.0.4"
+VERSION = "3.0.5"
 ISSUE_URL = "https://github.com/billhu1996/Airnut/issues"
 ISSUE_URL2 = "https://github.com/zllikey/AirnutFun/issues"
 
@@ -29,6 +29,7 @@ DEFAULT_NIGHT_START = "23:00:00"
 DEFAULT_NIGHT_END = "06:00:00"
 DEFAULT_WEATHER_CODE = "110000"
 DEFAULT_WEATHER_INTERVAL = 600
+OFFLINE_GRACE_SECONDS = 30
 
 # Sensor / attribute keys
 ATTR_TEMPERATURE = "temperature"
